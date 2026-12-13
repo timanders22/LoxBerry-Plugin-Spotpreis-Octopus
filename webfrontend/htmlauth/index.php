@@ -1185,7 +1185,7 @@ if ($oc_rahmen) {
 .sm-tbl select { padding-right: 28px; background-position: right 7px center; }
 /* Plugin-eigener Zusatz zur Vorlagenregel .sm-pre: Endpunktantworten und
    Adressen umbrechen, statt aus dem Kasten zu laufen. Bis 1.1.10 stand das
-   IN der Vorlagenzeile - die ist wortgetreu zu halten (CLAUDE.md, Kern 9). */
+   IN der Vorlagenzeile - die ist wortgetreu zu halten (Hausregeln, Kern 9). */
 .sm-pre { white-space: pre-wrap; }
 .sm-stunden { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .sm-stunden label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
@@ -1304,15 +1304,15 @@ if (!empty($oc_cfg['mqtt_enabled']) && $oc_gw['vorhanden'] && !$oc_gw['autostart
 </div>
 <div class="sm-hilfe">
 <?php echo oc_t('TEXT.HEUTE'); ?>: <?php echo oc_n($oc_st['heute']['minp'], 2); ?> ct
-<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['heute']['minh'], $oc_st['heute']['minm']); ?>
+<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['heute']['minh'], $oc_st['heute']['minm']); ?>&#32;
 &middot; <?php echo oc_n($oc_st['heute']['maxp'], 2); ?> ct
-<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['heute']['maxh'], $oc_st['heute']['maxm']); ?>
+<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['heute']['maxh'], $oc_st['heute']['maxm']); ?>&#32;
 &middot; &Oslash; <?php echo oc_n($oc_st['heute']['avg'], 2); ?> ct
 <?php if ($oc_st['tomorrow_ok']) { ?>
 &nbsp;|&nbsp; <?php echo oc_t('TEXT.MORGEN'); ?>: <?php echo oc_n($oc_st['morgen']['minp'], 2); ?> ct
-<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['morgen']['minh'], $oc_st['morgen']['minm']); ?>
+<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['morgen']['minh'], $oc_st['morgen']['minm']); ?>&#32;
 &middot; <?php echo oc_n($oc_st['morgen']['maxp'], 2); ?> ct
-<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['morgen']['maxh'], $oc_st['morgen']['maxm']); ?>
+<?php echo oc_t('TEXT.UM'); ?> <?php printf('%02d:%02d', $oc_st['morgen']['maxh'], $oc_st['morgen']['maxm']); ?>&#32;
 &middot; &Oslash; <?php echo oc_n($oc_st['morgen']['avg'], 2); ?> ct
 <?php } else { ?>&nbsp;|&nbsp; <?php echo oc_t('TEXT.MORGEN_OFFEN'); ?><?php } ?>
 &nbsp;|&nbsp; <?php echo oc_t('TEXT.STAND'); ?>:
