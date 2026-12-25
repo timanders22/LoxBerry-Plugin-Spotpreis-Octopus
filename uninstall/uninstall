@@ -83,7 +83,7 @@ ARGV3=$3
 ARGV5=$5
 PFOLDER="${ARGV3:-octopus}"
 BASE="${ARGV5:-$LBHOMEDIR}"
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
         BASE=$(lb_wurzel_suchen) || BASE=""
 fi
 if [ -z "$BASE" ]; then

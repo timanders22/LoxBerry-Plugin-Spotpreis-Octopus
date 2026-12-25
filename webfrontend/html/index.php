@@ -44,6 +44,8 @@
  * dieser Aufruf IST die von Loxone gewollte Ansage, nicht die stuendliche.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
 header('Cache-Control: no-store');
@@ -100,6 +102,7 @@ function oc_ende($code, $text)
  * nur fuer diese eine Zeile: oc_state() und die Themenbildung rufen
  * oc_config() ihrerseits weiter. Naeheres an oc_nur_lesen(). */
 oc_nur_lesen(true);
+schaubild_band_http('aktion', array(), array('status'));
 /* bis 1.1.27 hiess dieses Feld $cfg: das LoxBerry-SDK ueberschreibt ein globales $cfg beim ersten Lesen von general.json (Ausfall MGiSmart 01.11.2026). */
 $oc_lauf_cfg = oc_config();
 
@@ -122,7 +125,7 @@ if (isset($_GET['selftest']) && is_string($_GET['selftest']) && $_GET['selftest'
         oc_ende(403, 'SELFTEST;OK=0;ERR=KEIN_TOKEN_EINGERICHTET');
     }
     $i = (isset($_GET['token']) && !is_array($_GET['token'])) ? (string) $_GET['token'] : '';
-    if ($i === '' || !hash_equals($s, $i)) {
+    if ($i === '' || !schaubild_band_frei(hash_equals($s, $i))) {
         oc_ende(403, 'SELFTEST;OK=0;ERR=TOKEN');
     }
     oc_ende(200, 'SELFTEST;OK=1;TOKEN=OK;AKTIV=' . (empty($oc_lauf_cfg['enabled']) ? 0 : 1)
@@ -166,7 +169,7 @@ if ($soll === '') {
  * eine Warnung im Protokoll des Webservers. Und der Leervergleich VOR
  * hash_equals: hash_equals('', '') ist true. */
 $ist = (isset($_GET['token']) && !is_array($_GET['token'])) ? (string) $_GET['token'] : '';
-if ($ist === '' || !hash_equals($soll, $ist)) {
+if ($ist === '' || !schaubild_band_frei(hash_equals($soll, $ist))) {
     oc_ende(403, 'OCTOPUS;OK=0;ERR=TOKEN');
 }
 

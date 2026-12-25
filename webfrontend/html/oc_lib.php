@@ -54,6 +54,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * Hausherrn 12.11.2026): Einstellungen sichern und zurueckspielen nach denselben Regeln wie in den
  * anderen Linien. Die Beschreibung dieser Linie steht in oc_sicherung_beschreibung(). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.1.47, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
 
@@ -799,6 +800,7 @@ function oc_vorgaben()
         'notify'        => array(),
         'tts'           => array(),
         'meldung'       => meld_vorgaben(oc_meld_anlaesse(), oc_meld_haken_vorgabe()),     // 1.1.47: Meldungen an SignalBot, ab Werk aus
+        'schaubild'     => schaubild_vorgaben(),
         'ansage_regeln' => array(),     // 1.1.28: Wann gesprochen wird (leer: die Vorgaben des Stamms)
         'ansage_token_herkunft' => array(),     // nie in einer Sicherung
         // Fahrplaner (ab 1.0.0): Leistungsbudget und PV-Gutschrift.
@@ -1351,6 +1353,7 @@ function oc_schranken()
         'months'         => array('f'),
         'notify'         => array('f'),
         'meldung'        => array('f'),     // 1.1.47
+        'schaubild'      => array('f'),
         'tts'            => array('f'),
         'ansage_regeln'  => array('f'),
         'ansage_token_herkunft' => array('f'),
@@ -1522,12 +1525,20 @@ function oc_lade_roh()
     return is_array($d) ? $d : null;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function oc_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = oc_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = oc_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst oc_config(false)). */
 function oc_lade_beanstandungen($cfg = null)
 {
     $d = oc_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(oc_sicherung_beschreibung(), $d, is_array($cfg) ? $cfg : oc_config(false));
+    return sicherung_lade_beanstandungen(oc_sicherung_beschreibung(), $d, oc_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -1535,7 +1546,7 @@ function oc_lade_behalten(array $cfg)
 {
     $d = oc_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = oc_config(false);
+    $v = oc_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(oc_sicherung_beschreibung(), $d, $v));
     return $cfg;
 }
@@ -3248,9 +3259,8 @@ function oc_tagesstand_merken($st = null)
     $tag = date('Ymd');
     $zeile = $tag . ';' . $st['heute']['avg'] . ';' . $st['heute']['minp'] . ';'
            . $st['heute']['maxp'] . ';' . $avgw . ';' . (int) $st['co2_avg'] . ';' . (int) $st['demo'];
-    @file_put_contents(oc_datadir() . '/tagesstand.json',
+    return oc_datei_schreiben(oc_datadir() . '/tagesstand.json',
         json_encode(array('tag' => $tag, 'zeile' => $zeile, 'profil' => $herkunft)));
-    return true;
 }
 
 /** [[Ymd, avg, min, max, avg_gewichtet, co2, demo], ...] */
@@ -4931,9 +4941,8 @@ function oc_ansage_opt()
 function oc_tts($cfg = null)
 {
     if (!is_array($cfg)) { $cfg = oc_config(); }
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(),
-                                        'musicserver');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t + array('mode' => 'musicserver'), oc_ansage_modi());
 }
 
 /** Kontext der gemeinsamen Sprachausgabe: Webport, Kennung dieses Plugins, Datenordner fuer
@@ -5893,6 +5902,7 @@ function oc_sicherung_beschreibung($mit_zugang = false)
         'regeln' => sicherung_liste(array_keys(oc_regel_vorgabe())),
         'notify' => sicherung_block(array('audio', 'push', 'hours', 'only_cheap', 'negative', 'tomorrow', 'lb', 'lb_stunden')),
         'meldung' => meld_sicherung_knoten(oc_meld_anlaesse(), oc_meld_k()),     // 1.1.47
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'oc_t')),
         'tts'    => sicherung_block($tts, $tts_knoten) + array('sichern' => 'ansage_sicherung_bereinigen'),
         /* S2 (1.1.28): ungueltig = abgewiesen, gueltig = in der Form von ansage_regeln_wert() uebernommen. */
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())) + array(
@@ -6221,6 +6231,7 @@ function oc_sicherung_altwerte($mit_zugang = false)
 function oc_sicherung_feld_mangel($k, $w)
 {
     if (!is_array($w)) { return array(); }
+    if ($k === 'schaubild') { return array_map(function ($x) { return 'schaubild: ' . schaubild_t($x, array('t' => 'oc_t')); }, schaubild_block_pruefen($w)); }
     if ($k === 'meldung') {     // 1.1.47: Block der Meldungen an SignalBot (gemeinsames Modul meldung.php)
         $aus = array();
         foreach (meld_block_pruefen($w, oc_meld_anlaesse()) as $x) { $aus[] = 'meldung: ' . meld_beanstandung_text($x, oc_meld_k()); }

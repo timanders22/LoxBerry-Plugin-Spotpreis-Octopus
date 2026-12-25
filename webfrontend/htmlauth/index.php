@@ -101,7 +101,7 @@ $oc_test_text   = '';
 
 /* Wer einen Reiter hinzufuegt, muss diese Positivliste mitziehen - sonst
    springt die Seite nach jedem Absenden zurueck auf Einstellungen. */
-$oc_muster = '/^tab-(settings|mqtt|loxone|costs|test|log)$/';
+$oc_muster = '/^tab-(settings|schaubild|mqtt|loxone|costs|test|log)\z/';
 $oc_tab = 'tab-settings';
 if (preg_match($oc_muster, (string) (isset($_POST['activetab']) ? $_POST['activetab'] : ''))) {
     $oc_tab = $_POST['activetab'];
@@ -202,6 +202,16 @@ if ($oc_ist_post && !oc_formtoken_ok($oc_cfg)) {
 if ($oc_ist_post && isset($_POST['plantest'])) {
     list($oc_pt_n, $oc_pt_f, $oc_plantest) = plan_selbsttest();
     $oc_tab = 'tab-test';
+}
+
+/* ================= Schaubild (schaubild.php, schaubild_linie.php) ================= */
+$oc_sb = require __DIR__ . '/schaubild_linie.php';
+$oc_sb_felder = '<input data-role="none" type="hidden" name="fmt" value="' . oc_e($oc_fmt) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$oc_ist_post) { schaubild_abruf($oc_sb, $oc_sb_felder); }
+if ($oc_ist_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($oc_sb_ok, $oc_sb_satz) = schaubild_absenden($oc_sb, $_POST);
+    if ($oc_sb_ok) { $oc_meldungen[] = oc_e($oc_sb_satz); } else { $oc_fehler[] = oc_e($oc_sb_satz); }
+    $oc_tab = 'tab-schaubild';
 }
 
 /* ================= Loxone-Vorlage herunterladen ================= */
@@ -982,7 +992,7 @@ if ($oc_ist_post && sicherung_lade_eingang($_POST) !== '') {
         $oc_fehler[] = oc_e(sicherung_t('K_LADE_HAKEN_FEHLT', $oc_lb));
     } else {
         $oc_ld = oc_lade_roh();
-        $oc_lv = oc_config(false);
+        $oc_lv = oc_lade_verwendet();
         $oc_un = array();
         if ($oc_ld !== null) {
             list($oc_lneu, $oc_un) = sicherung_lade_uebernehmen_stand($oc_ld, $oc_lv, sicherung_lade_beanstandungen($oc_lb, $oc_ld, $oc_lv));
@@ -1108,7 +1118,14 @@ if ($oc_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -1375,6 +1392,7 @@ if (empty($oc_cfg['mqtt_enabled'])) {
  */
 $oc_reiter = array(
     'tab-settings' => oc_t('REITER.EINSTELLUNGEN'),
+    'tab-schaubild' => oc_t('SCHAUBILD.REITER'),
     'tab-mqtt'     => oc_t('REITER.MQTT'),
     'tab-loxone'   => oc_t('REITER.LOXONE'),
     'tab-costs'    => oc_t('REITER.KOSTEN'),
@@ -1402,6 +1420,8 @@ $oc_reiter = array(
 <div class="sm-tabs">
     <a class="sm-tab<?php echo $oc_tab === 'tab-settings' ? ' sm-active' : ''; ?>" data-ziel="tab-settings"
        href="index.php?form=settings"><?php echo $oc_reiter['tab-settings']; ?></a>
+    <a class="sm-tab<?php echo $oc_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>" data-ziel="tab-schaubild"
+       href="index.php?form=schaubild"><?php echo $oc_reiter['tab-schaubild']; ?></a>
     <a class="sm-tab<?php echo $oc_tab === 'tab-mqtt' ? ' sm-active' : ''; ?>" data-ziel="tab-mqtt"
        href="index.php?form=mqtt"><?php echo $oc_reiter['tab-mqtt']; ?></a>
     <a class="sm-tab<?php echo $oc_tab === 'tab-loxone' ? ' sm-active' : ''; ?>" data-ziel="tab-loxone"
@@ -1978,6 +1998,12 @@ if ($oc_x3_ohne || $oc_x3_mit) { ?>
 <div class="sm-hilfe"><?= oc_t('EINST.SICH_MIT_ZUGANG_HILFE') ?></div>
 </div><!-- /tab-settings -->
 
+<!-- ==================== Reiter: Schaubild ==================== -->
+<div class="sm-seite<?php echo $oc_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>" id="tab-schaubild">
+<h2><?php echo oc_t('SCHAUBILD.REITER'); ?></h2>
+<?php echo schaubild_reiter_html($oc_sb, $oc_sb_felder); ?>
+</div><!-- /tab-schaubild -->
+
 <!-- ==================== Reiter: MQTT ==================== -->
 <div class="sm-seite<?php echo $oc_tab === 'tab-mqtt' ? ' sm-active' : ''; ?>" id="tab-mqtt">
 
@@ -2543,6 +2569,9 @@ if ($oc_rp_datei !== '') {
     }
 }
 ?>
+<?php list($oc_sb_ok, $oc_sb_satz) = schaubild_pruefzeile($oc_sb); ?>
+<h3 class="sm-h3"><?php echo oc_t('SCHAUBILD.PRUEFUNG'); ?></h3>
+<div class="sm-alert <?php echo $oc_sb_ok ? 'sm-ok' : 'sm-err'; ?>"><b><?php echo $oc_sb_ok ? '&#10003;' : '&#10007;'; ?></b> <?php echo oc_e($oc_sb_satz); ?></div>
 <h3 class="sm-h3"><?php echo oc_t('TEST.H_REITER'); ?></h3>
 <div class="sm-alert <?php echo $oc_rp_ok === 1 ? 'sm-ok' : ($oc_rp_ok === 0 ? 'sm-err' : 'sm-warn'); ?>">
 <b><?php echo $oc_rp_ok === 1 ? '&#10003;' : ($oc_rp_ok === 0 ? '&#10007;' : '&ndash;'); ?></b>
@@ -2729,5 +2758,6 @@ if (!$oc_loglines) { echo oc_e(oc_t('LOG.LEER')); }
 	zeige(<?php echo json_encode($oc_tab); ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($oc_rahmen) { LBWeb::lbfooter(); }
