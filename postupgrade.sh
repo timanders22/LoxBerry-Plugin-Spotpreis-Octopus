@@ -13,6 +13,11 @@
 # ankommen, der Zweig war tot, und das rm -f darauf ebenfalls. Beide Skripte
 # rechnen den Pfad aus DEMSELBEN sechsten Argument aus.
 
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 ARGV1=$1
 ARGV6=$6
 ARGV3=$3
@@ -83,8 +88,8 @@ trap 'rm -f "$MARKE" 2>/dev/null' EXIT
 # Traegt eine Datei Inhalt? 0 = ja, 1 = nein, 2 = nicht pruefbar (kein php).
 # "konfig": ein Aktionstoken in der Form, die webfrontend/html/oc_lib.php
 # (Normalisierung der Konfiguration) als Token gelten laesst,
-# [A-Za-z0-9]{8,64}; es entsteht beim ersten Speichern. "zugang": E-Mail UND
-# Passwort als nicht leerer Text (die Felder aus oc_zugang_write()).
+# [A-Za-z0-9]{8,64}; es entsteht beim ersten Speichern. "zugang": E-Mail,
+# Passwort oder Konto als nicht leerer Text (die Felder aus oc_zugang_write()).
 # Wortgleich in postinstall.sh und postupgrade.sh - die Hakenskripte laufen
 # getrennt und binden keine gemeinsame Datei ein.
 oc_inhalt() {   # $1 Datei, $2 Art: konfig | zugang
@@ -101,7 +106,7 @@ oc_inhalt() {   # $1 Datei, $2 Art: konfig | zugang
         $da = function ($k) use ($d) {
             return isset($d[$k]) && is_string($d[$k]) && trim($d[$k]) !== "";
         };
-        exit(($da("email") && $da("passwort")) ? 0 : 1);
+        exit(($da("email") || $da("passwort") || $da("konto")) ? 0 : 1);
     ' -- "$1" "$2" >/dev/null 2>&1
     oc_rc=$?
     [ "$oc_rc" = 0 ] || [ "$oc_rc" = 1 ] || return 2
@@ -208,4 +213,6 @@ if [ -f "$BBSH" ]; then
         *) echo "<WARNING> Befehlsbruecke: $BB_AUS - der Minutenlauf versucht es erneut." ;;
     esac
 fi
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0

@@ -57,6 +57,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.1.47, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
+require_once __DIR__ . '/gesund.php';
 
 
 /* Den LoxBerry-Wurzelordner ohne festen Systempfad bestimmen.
@@ -230,10 +231,13 @@ function oc_paths()
     return $p;
 }
 
-function oc_tmpdir()
+/** oc_tmpdir(false): der Ordner wird in diesem Aufruf nicht angelegt (Healthcheck). */
+function oc_tmpdir($anlegen = null)
 {
+    static $an = true;
+    if ($anlegen !== null) { $an = (bool) $anlegen; }
     $d = oc_paths()['tmp'];
-    if (!is_dir($d)) { @mkdir($d, 0775, true); }
+    if ($an && !is_dir($d)) { @mkdir($d, 0775, true); }
     return $d;
 }
 
@@ -397,8 +401,8 @@ function oc_upgrade_marke()
         return array('alter' => null, 'gilt' => false);
     }
     $alter = time() - (int) $roh;
-    if ($alter < 0) { return array('alter' => $alter, 'gilt' => false); }
-    return array('alter' => $alter, 'gilt' => $alter < 3600);
+    if ($alter < -300) { return array('alter' => $alter, 'gilt' => false); }
+    return array('alter' => max(0, $alter), 'gilt' => $alter < 3600);
 }
 
 /**
@@ -3433,8 +3437,7 @@ function oc_gateway()
     $g['port']      = (int) $hol($m, 'Brokerport', 'brokerport');
     $g['udpport']   = (int) $hol($m, 'Udpinport', 'udpinport');
     $g['lokal']     = (int) $hol($m, 'Uselocalbroker', 'uselocalbroker');
-    $as = $hol($m, 'Gatewayautostart', 'gatewayautostart');
-    $g['autostart'] = in_array((string) $as, array('1', 'true', 'yes', 'on'), true) ? 1 : 0;
+    $g['autostart'] = gesund_autostart($hol($m, 'Gatewayautostart', 'gatewayautostart')) ? 1 : 0;
     return $g;
 }
 
@@ -5194,7 +5197,9 @@ function oc_webport()
  */
 function oc_ansage_pruefzeile($offen)
 {
-    return ansage_pruefzeile(oc_ansage_pruefblock(), (bool) $offen, oc_ansage_k());
+    $b = oc_ansage_pruefblock();
+    oc_tts(oc_lade_roh() ?: array());   // merkt den Mangel des gespeicherten Blocks, oc_config() hat ihn schon bereinigt
+    return ansage_pruefzeile($b, (bool) $offen, oc_ansage_k());
 }
 
 /** Zahl deutsch aussprechen: 24.3 -> "24,3" */
@@ -6500,9 +6505,8 @@ function oc_notify_pruefen($st = null)
     if (empty($cfg['notify']['lb'])) { return; }
     if ($st === null) { $st = oc_state(); }
 
-    $grenze = max(1, (int) $cfg['notify']['lb_stunden']);
     $alter = ((int) $st['stand'] > 0) ? (int) round((time() - (int) $st['stand']) / 3600) : 9999;
-    if ($alter >= $grenze) {
+    if ($alter >= oc_abruf_grenze($cfg)) {
         oc_notify('abruf', 'fehler', str_replace(
             array('%H%', '%F%'),
             array($alter === 9999 ? '?' : $alter, oc_fehlertext((string) $st['fehler'])),
@@ -6522,6 +6526,70 @@ function oc_notify_pruefen($st = null)
     foreach (glob(oc_datadir() . '/.notify_morgen_*') ?: array() as $alt) {
         if (basename($alt) !== '.notify_morgen_' . date('Ymd')) { @unlink($alt); }
     }
+}
+
+/** Ab wie vielen Stunden ohne gelungenen Abruf gemeldet wird - Benachrichtigung und Healthcheck. */
+function oc_abruf_grenze(array $cfg)
+{
+    return max(1, (int) $cfg['notify']['lb_stunden']);
+}
+
+/* ---------- Healthcheck (gesund.php) ---------- */
+
+/** Zeilen der Selbstpruefung, die im Healthcheck eine Warnung sind. */
+function oc_gesund_kreuze(array $cfg)
+{
+    $aus = array();
+    foreach (array(
+        array(oc_t('HAUSBEREICH.F_TEST'), oc_pruef_praefix_haus($cfg)),
+        array(oc_t('TEST.TTS_ANSAGE'), oc_ansage_pruefzeile(false)),
+    ) as $z) {
+        if ($z[1][0] === 0) { $aus[] = array(4, $z[0] . ' ' . $z[1][1]); }
+    }
+    return $aus;
+}
+
+/** Die Fakten fuer den Healthcheck. Frist des Preisabrufs: oc_abruf_grenze(). */
+function oc_gesund_lage()
+{
+    $p = oc_paths();
+    $cfg = oc_config();
+    $z = oc_zugang();
+    $demo = !empty($cfg['demo']);
+    $kaputt = !$demo && gesund_konfig_lage($p['zugang']) === 2;
+    $fehlt = array();
+    if (!$demo && $z['email'] === '') { $fehlt[] = oc_t('EINST.EMAIL'); }
+    if (!$demo && $z['passwort'] === '') { $fehlt[] = oc_t('EINST.PASSWORT'); }
+    if (!$demo && $z['konto'] === '') { $fehlt[] = oc_t('EINST.KONTO'); }
+    $aus = array('bereit' => !empty($cfg['enabled']) && count($fehlt) < 3,
+                 'befunde' => array(gesund_b_konfig($kaputt)));
+    if (!$aus['bereit']) {
+        $aus['befunde'][] = empty($cfg['enabled']) ? gesund_b_aus() : ($kaputt ? null : gesund_b_einrichten(implode(', ', $fehlt)));
+        return $aus;
+    }
+    $st = oc_state();
+    $lade = array_column(oc_lade_beanstandungen($cfg), 'feld');
+    $alter = (int) $st['stand'] > 0 ? max(0, time() - (int) $st['stand']) : -1;
+    $grund = in_array($st['fehler'], array('FEHLER_ANMELDUNG', 'FEHLER_LEERE_LISTE', 'FEHLER_KONTOFORM'), true)
+        ? array(4, oc_fehlertext($st['fehler'])) : null;
+    $aus['befunde'] = array_merge($aus['befunde'], array(
+        gesund_b_alter('LAUF', gesund_dateialter($p['tmp'] . '/zaehler.txt'), 900),
+        gesund_b_fehlt($fehlt),
+        $grund,
+        // Ohne den Tarif dynamicOctopus oder ohne Zugang kommt nie ein Preis: dann steht nur der Grund da.
+        $fehlt || $st['fehler'] === 'FEHLER_LEERE_LISTE' ? null : gesund_b_alter('ABRUF', $alter, oc_abruf_grenze($cfg) * 3600),
+        $alter >= 0 && empty($st['ok']) ? array(gesund_hochfahren('') === null ? 4 : 6, oc_t('GESUND.KEINE_PREISE')) : null,
+        !empty($st['ok']) && empty($st['brutto_ok']) ? array(4, oc_t('TEST.WARN_KEIN_BRUTTO')) : null,
+        !empty($st['ok']) && empty($st['tomorrow_ok']) && (int) date('G') >= 15 ? array(6, oc_t('GESUND.MORGEN')) : null,
+        gesund_b_rechte($p['config']),
+        gesund_b_rechte($p['zugang']),
+        $lade ? array(4, sprintf(oc_t('GESUND.LADE'), gesund_aufzaehlung($lade))) : null,
+    ), oc_gesund_kreuze($cfg));
+    $aus['gut'] = gesund_gut('ABRUF', $alter, empty($st['tomorrow_ok']) ? '' : oc_t('GESUND.MORGEN_DA'));
+    $aus['mqtt'] = empty($cfg['mqtt_enabled']) ? '' : 'udp';
+    $aus['haken'] = empty($cfg['mqtt_enabled']) ? null
+        : oc_mqtt_v2_haken_soll((array) gesund_abos(gesund_json(oc_paths()['home'] . '/config/system/subscriptions.json')));
+    return $aus;
 }
 
 /* ==================================================================
@@ -6849,44 +6917,26 @@ function oc_mqtt_v2_haken_lage()
     if ($f <= 0) { return array(2, oc_t('TEST.V2_HAKEN_UNKLAR')); }
     if ($f < 2) { return array(2, oc_t('TEST.V2_HAKEN_V1')); }
     $home = oc_paths()['home'];
-    $d = ($home !== '') ? @json_decode((string) @file_get_contents($home . '/config/system/subscriptions.json'), true) : null;
-    if (!is_array($d)) { return array(2, oc_t('TEST.V2_HAKEN_UNKLAR')); }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($d[$s]) && is_array($d[$s])) { $liste = $d[$s]; break; }
+    $abo = $home !== '' ? gesund_abos(gesund_json($home . '/config/system/subscriptions.json')) : null;
+    if ($abo === null) { return array(2, oc_t('TEST.V2_HAKEN_UNKLAR')); }
+    $soll = oc_mqtt_v2_haken_soll($abo);
+    list($ok, $fehlt, $ohne) = gesund_haken_abgleich($soll, $abo);
+    if ($ok === 1) {
+        return array(1, sprintf(oc_t('TEST.V2_HAKEN_OK'), count($soll),
+            count(array_filter(oc_mqtt_hakenliste(), function ($h) { return $h[3]; }))));
     }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) { $id = $e[$k]; break; }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
+    return array(0, sprintf(oc_t('TEST.V2_HAKEN_FEHLT'), $fehlt ? gesund_aufzaehlung($fehlt) : '-',
+        $ohne ? gesund_aufzaehlung($ohne) : '-'));
+}
+
+/** Die Haken, die im Gateway V2 stehen sollen (gesund_haken_abgleich()). Ein zusaetzliches "Noncached" schadet nicht und gilt als gewollt. */
+function oc_mqtt_v2_haken_soll(array $abo)
+{
+    $aus = array();
+    foreach (oc_mqtt_hakenliste() as $h) {
+        $aus[] = array('thema' => $h[0], 'name' => $h[0], 'noncached' => $h[3] || !empty($abo[$h[0]]));
     }
-    $fehlt = array();
-    $ohne = array();
-    $haken = oc_mqtt_hakenliste();
-    $n_nc = 0;
-    foreach ($haken as $h) {
-        if ($h[3]) { $n_nc++; }
-        if (!array_key_exists($h[0], $abo)) {
-            $fehlt[] = $h[0];
-        } elseif ($h[3] && !$abo[$h[0]]) {
-            $ohne[] = $h[0];
-        }
-    }
-    if (!$fehlt && !$ohne) { return array(1, sprintf(oc_t('TEST.V2_HAKEN_OK'), count($haken), $n_nc)); }
-    return array(0, sprintf(oc_t('TEST.V2_HAKEN_FEHLT'),
-        $fehlt ? implode(', ', array_slice($fehlt, 0, 8)) . (count($fehlt) > 8 ? ' ...' : '') : '-',
-        $ohne ? implode(', ', array_slice($ohne, 0, 8)) . (count($ohne) > 8 ? ' ...' : '') : '-'));
+    return $aus;
 }
 
 /**

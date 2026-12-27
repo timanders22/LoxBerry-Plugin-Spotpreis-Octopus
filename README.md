@@ -7,6 +7,15 @@ HTTP-Endpunkt als Rückfallebene.
 
 ---
 
+## Neu in 1.1.51
+
+- **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: Zugangsdaten, minütlicher Lauf, Alter des letzten Preisabrufs, Preise für heute und morgen, Sprachausgabe, MQTT-Gateway und Befehlsbrücke. Zu sehen ist das in LoxBerry unter *Healthcheck*.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- **Berichtigt – Reiter *Test*, Zeile Sprachausgabe:** Ist ein gespeicherter Eintrag der Sprachausgabe ungültig, nennt die Zeile ihn jetzt samt Grund. In 1.1.50 stand dort nur, dass die Sprachausgabe aus ist.
+- Unvollständige Zugangsdaten, etwa eine E-Mail ohne Passwort, bleiben beim Update erhalten.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
+
 ## Neu in 1.1.50
 
 - Lässt sich der Tagesstand nicht schreiben, wird das jetzt erkannt. Bisher galt er als geschrieben.
