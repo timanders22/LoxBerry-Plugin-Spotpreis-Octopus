@@ -4997,19 +4997,12 @@ function oc_ansage_warte($fn)
 {
     $d = oc_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -5105,11 +5098,11 @@ function oc_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function oc_ansage_senden($jetzt = null)
+function oc_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = oc_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = oc_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -5118,6 +5111,7 @@ function oc_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= OC_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = oc_config();
         oc_ansage_token_pflegen($conf);
@@ -5131,12 +5125,14 @@ function oc_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { oc_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             oc_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && oc_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { oc_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -5297,15 +5293,15 @@ function oc_announce_check($st = null)
                 $txt = oc_announce_text($st);
                 if ($txt !== '') {
                     oc_ansage_token_pflegen($cfg);
-                    oc_ansage_legen(array(array('schluessel' => 'preis', 'text' => $txt)));     // 1.1.28: eigener Vorgang, Regeln aus dem Stamm
+                    oc_ansage_legen(array(array('schluessel' => 'preis', 'text' => $txt, 'sperre_max' => 5)));     // 1.1.28: eigener Vorgang, Regeln aus dem Stamm
                 }
             }
         }
     }
     if (!empty($cfg['notify']['tomorrow']) && $st['tomorrow_ok']) {
-        $flag = oc_tmpdir() . '/tomorrow_' . date('Ymd');
-        if (!is_file($flag)) {
-            @file_put_contents($flag, '1');
+        $flag = oc_datadir() . '/tomorrow_' . date('Ymd');
+        if (meld_merker_lesen($flag) === '' && !is_file(oc_tmpdir() . '/' . basename($flag))) {     // bis 1.1.51 lag er in /tmp
+            meld_merker_schreiben($flag, '1');
             if (oc_meld_will('morgen', $cfg)) {     // 1.1.47: Ansage oder Meldung an SignalBot
                 $txt = oc_tomorrow_text($st);
                 if ($txt !== '') { oc_ansage_legen(array(array('schluessel' => 'morgen', 'text' => $txt))); }     // 1.1.28
@@ -5319,7 +5315,7 @@ function oc_announce_check($st = null)
     foreach (glob(oc_tmpdir() . '/said_*') ?: array() as $f) {
         if (time() - (int) filemtime($f) > 7200) { @unlink($f); }
     }
-    foreach (glob(oc_tmpdir() . '/tomorrow_*') ?: array() as $f) {
+    foreach (array_merge(glob(oc_datadir() . '/tomorrow_*') ?: array(), glob(oc_tmpdir() . '/tomorrow_*') ?: array()) as $f) {
         if (basename($f) !== 'tomorrow_' . date('Ymd')) { @unlink($f); }
     }
 }
@@ -6462,14 +6458,11 @@ function oc_notify($thema, $stufe, $text)
     $cfg = oc_config();
     if (empty($cfg['notify']['lb'])) { return false; }
 
-    /* Nur bei AENDERUNG melden. Ohne diese Bremse stuenden nach einem Tag
-     * Ausfall 1440 gleichlautende Meldungen in der Glocke. */
-    $d = oc_datadir();
-    $f = $d . '/.notify_' . preg_replace('/[^a-z0-9_]/i', '', (string) $thema);
-    $neu = $stufe . '|' . md5((string) $text);
-    $alt = is_file($f) ? trim((string) @file_get_contents($f)) : '';
-    if ($alt === $neu) { return false; }
-    @file_put_contents($f, $neu);
+    /* Nur beim WECHSEL der Stufe melden. Der Text zaehlt nicht mit: Er
+     * nennt Stunden, Grund und Preise, die sich von Lauf zu Lauf aendern. */
+    $m = oc_datadir() . '/.notify_' . preg_replace('/[^a-z0-9_]/i', '', (string) $thema);
+    if (explode('|', meld_merker_lesen($m))[0] === (string) $stufe) { return false; }
+    meld_merker_schreiben($m, (string) $stufe);
     if ($stufe === 'ok') { return true; }        // Entwarnung: nur merken
 
     /* loxberry_log.php nachladen, wenn es da ist - der Cron laedt es nicht.
@@ -6486,13 +6479,12 @@ function oc_notify($thema, $stufe, $text)
             . 'LoxBerry-Fassung nicht.');
         return false;
     }
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE'  => oc_paths()['plugin'],
         'NAME'     => 'octopus',
         'MESSAGE'  => (string) $text,
         'SEVERITY' => ($stufe === 'fehler') ? 3 : 4,
-    ));
-    return true;
+    ), oc_datadir());
 }
 
 /**
@@ -6502,17 +6494,23 @@ function oc_notify($thema, $stufe, $text)
 function oc_notify_pruefen($st = null)
 {
     $cfg = oc_config();
-    if (empty($cfg['notify']['lb'])) { return; }
     if ($st === null) { $st = oc_state(); }
+    $leer = oc_zugang_fehlt($cfg) && gesund_konfig_lage(oc_paths()['zugang']) !== 2;
+    oc_abruf_beobachten($leer);
+    if (empty($cfg['notify']['lb'])) {
+        meld_merker_schreiben(oc_datadir() . '/.notify_abruf', '');
+        return;
+    }
 
-    $alter = ((int) $st['stand'] > 0) ? (int) round((time() - (int) $st['stand']) / 3600) : 9999;
-    if ($alter >= oc_abruf_grenze($cfg)) {
+    $lage = $leer ? null : oc_abruf_lage($cfg, $st);
+    if ($lage === null) {
+        oc_notify('abruf', 'ok', 'ok');
+    } elseif ($lage[0] === 3) {
+        $seit = (int) $st['stand'] > 0 ? time() - (int) $st['stand'] : oc_abruf_beobachtet();
         oc_notify('abruf', 'fehler', str_replace(
             array('%H%', '%F%'),
-            array($alter === 9999 ? '?' : $alter, oc_fehlertext((string) $st['fehler'])),
+            array(intdiv($seit, 3600), oc_fehlertext((string) $st['fehler'])),
             oc_t('NOTIFY.ABRUF')));
-    } else {
-        oc_notify('abruf', 'ok', 'ok');
     }
 
     if (!empty($st['tomorrow_ok'])) {
@@ -6534,6 +6532,73 @@ function oc_abruf_grenze(array $cfg)
     return max(1, (int) $cfg['notify']['lb_stunden']);
 }
 
+/** Beschriftungen der leeren Zugangsfelder; im Demobetrieb fehlt nichts. */
+function oc_zugang_fehlt(array $cfg)
+{
+    $aus = array();
+    if (!empty($cfg['demo'])) { return $aus; }
+    $z = oc_zugang();
+    foreach (array('email' => 'EINST.EMAIL', 'passwort' => 'EINST.PASSWORT', 'konto' => 'EINST.KONTO') as $feld => $id) {
+        if ($z[$feld] === '') { $aus[] = oc_t($id); }
+    }
+    return $aus;
+}
+
+/** Merker des Minutenlaufs (meld_merker_schreiben()): Inhalt = Beginn der Beobachtung, Dateizeit = letzter Lauf, auf 5 min genau. */
+function oc_abruf_ab_datei()
+{
+    $f = oc_datadir() . '/abruf_ab';
+    return is_file(meld_merker_ersatz($f)) ? meld_merker_ersatz($f) : $f;
+}
+
+/** array(Beginn der Beobachtung oder 0, gilt noch): nach einer Pause ueber 10 min (LoxBerry oder Plugin aus) gilt sie nicht mehr. */
+function oc_abruf_ab()
+{
+    $f = oc_abruf_ab_datei();
+    clearstatcache(true, $f);
+    $ab = is_file($f) ? (int) @file_get_contents($f) : 0;
+    $pause = is_file($f) ? time() - (int) @filemtime($f) : PHP_INT_MAX;
+    return array($ab, $ab > 0 && $ab <= time() && $pause <= 600 && $pause >= -60, $pause);
+}
+
+/** Ein Minutenlauf. Nach einer Pause und mit $neu beginnt die Beobachtung von vorn. */
+function oc_abruf_beobachten($neu = false)
+{
+    list($ab, $gilt, $pause) = oc_abruf_ab();
+    $f = oc_datadir() . '/abruf_ab';
+    if (!$gilt || ($neu && time() - $ab >= 300)) {
+        meld_merker_schreiben($f, (string) time());
+    } elseif (oc_abruf_ab_datei() !== $f || ($pause >= 300 && !@touch($f))) {
+        meld_merker_schreiben($f, (string) $ab);
+    }
+}
+
+/** Seit wie vielen Sekunden beobachtet wird, -1 = noch kein Lauf oder seither eine Pause. */
+function oc_abruf_beobachtet()
+{
+    list($ab, $gilt) = oc_abruf_ab();
+    return $gilt ? time() - $ab : -1;
+}
+
+/**
+ * Das Urteil ueber das Alter des Preisabrufs - Benachrichtigung und Healthcheck. Es zaehlt die beobachtete Zeit;
+ * gesund_b_alter() allein rechnete nach jedem Neustart des LoxBerry neu und gaebe hoechstens 24 h Nachsicht.
+ */
+function oc_abruf_lage(array $cfg, array $st)
+{
+    $alter = (int) $st['stand'] > 0 ? max(0, time() - (int) $st['stand']) : -1;
+    $g = oc_abruf_grenze($cfg) * 3600;
+    $seit = oc_abruf_beobachtet();
+    if ($seit < 0 || ($alter >= 0 && $alter <= $g) || ($alter < 0 && $seit > $g)) {
+        return gesund_b_alter('ABRUF', $alter, $g, null, $seit);
+    }
+    if ($seit > $g) {
+        return array(3, gesund_t('ALT', gesund_t('WAS_ABRUF'), gesund_dauer($alter), gesund_dauer($g)));
+    }
+    return array(6, gesund_t('SEIT_START', gesund_dauer($seit), $alter < 0 ? gesund_t('NIE_ABRUF')
+        : gesund_t('VOR', gesund_t('WAS_ABRUF'), gesund_dauer($alter))));
+}
+
 /* ---------- Healthcheck (gesund.php) ---------- */
 
 /** Zeilen der Selbstpruefung, die im Healthcheck eine Warnung sind. */
@@ -6549,18 +6614,13 @@ function oc_gesund_kreuze(array $cfg)
     return $aus;
 }
 
-/** Die Fakten fuer den Healthcheck. Frist des Preisabrufs: oc_abruf_grenze(). */
+/** Die Fakten fuer den Healthcheck. Urteil ueber den Preisabruf: oc_abruf_lage(). */
 function oc_gesund_lage()
 {
     $p = oc_paths();
     $cfg = oc_config();
-    $z = oc_zugang();
-    $demo = !empty($cfg['demo']);
-    $kaputt = !$demo && gesund_konfig_lage($p['zugang']) === 2;
-    $fehlt = array();
-    if (!$demo && $z['email'] === '') { $fehlt[] = oc_t('EINST.EMAIL'); }
-    if (!$demo && $z['passwort'] === '') { $fehlt[] = oc_t('EINST.PASSWORT'); }
-    if (!$demo && $z['konto'] === '') { $fehlt[] = oc_t('EINST.KONTO'); }
+    $kaputt = empty($cfg['demo']) && gesund_konfig_lage($p['zugang']) === 2;
+    $fehlt = oc_zugang_fehlt($cfg);
     $aus = array('bereit' => !empty($cfg['enabled']) && count($fehlt) < 3,
                  'befunde' => array(gesund_b_konfig($kaputt)));
     if (!$aus['bereit']) {
@@ -6577,7 +6637,7 @@ function oc_gesund_lage()
         gesund_b_fehlt($fehlt),
         $grund,
         // Ohne den Tarif dynamicOctopus oder ohne Zugang kommt nie ein Preis: dann steht nur der Grund da.
-        $fehlt || $st['fehler'] === 'FEHLER_LEERE_LISTE' ? null : gesund_b_alter('ABRUF', $alter, oc_abruf_grenze($cfg) * 3600),
+        $fehlt || $st['fehler'] === 'FEHLER_LEERE_LISTE' ? null : oc_abruf_lage($cfg, $st),
         $alter >= 0 && empty($st['ok']) ? array(gesund_hochfahren('') === null ? 4 : 6, oc_t('GESUND.KEINE_PREISE')) : null,
         !empty($st['ok']) && empty($st['brutto_ok']) ? array(4, oc_t('TEST.WARN_KEIN_BRUTTO')) : null,
         !empty($st['ok']) && empty($st['tomorrow_ok']) && (int) date('G') >= 15 ? array(6, oc_t('GESUND.MORGEN')) : null,
@@ -7243,7 +7303,7 @@ if (!function_exists('oc_meld_block')) {
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (oc_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
+ * eingeschaltet ist, und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
  * (oc_meld_will()); der Sender trennt die Wege wieder (oc_meld_nur_ansage()).
  */
 
@@ -7280,12 +7340,6 @@ function oc_meld_bean($cfg = null)
     if ($cfg === null) { $cfg = oc_config(); }
     list(, $f) = meld_block(is_array($cfg) && array_key_exists('meldung', $cfg) ? $cfg['meldung'] : null, oc_meld_anlaesse(), oc_meld_haken_vorgabe());
     return $f;
-}
-
-/** Ist irgendein Anlass zur Meldung eingeschaltet? Dann laeuft die Erkennung auch ohne Ausgabeart. */
-function oc_meld_aktiv($cfg = null)
-{
-    return meld_irgendein_an(oc_meld_block($cfg));
 }
 
 /** Will die Ansage ODER die Meldung diesen Anlass? */

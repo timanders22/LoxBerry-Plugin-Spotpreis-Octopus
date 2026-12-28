@@ -107,9 +107,12 @@ try {
     oc_log('Befehlsbruecke: Waechter abgebrochen (' . get_class($oc_bw) . ') - der Minutenlauf ist davon nicht betroffen.');
 }
 
+meld_glocke(null, oc_datadir(), oc_paths()['home'] . '/libs/phplib/loxberry_log.php');     // was der Webserver nicht annahm
+
 /* bis 1.1.27 hiess dieses Feld $cfg: das LoxBerry-SDK ueberschreibt ein globales $cfg beim ersten Lesen von general.json (Ausfall MGiSmart 01.11.2026). */
 $oc_lauf_cfg = oc_config();
 if (empty($oc_lauf_cfg['enabled'])) {
+    meld_merker_schreiben(oc_datadir() . '/.notify_abruf', '');
     echo "AUS\n";
     exit(0);
 }

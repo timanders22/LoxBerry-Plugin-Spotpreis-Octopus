@@ -7,6 +7,19 @@ HTTP-Endpunkt als Rückfallebene.
 
 ---
 
+## Neu in 1.1.52
+
+- **Berichtigt – Meldung in der Glocke ohne Zugangsdaten:** Sind noch keine Zugangsdaten von Octopus eingetragen, meldet das Plugin keinen Ausfall des Preisabrufs mehr. Bisher stand nach einer Neuinstallation sofort „Seit ? Stunden ist kein Preisabruf mehr gelungen“ in der Glocke.
+- **Berichtigt – ein Ausfall, eine Meldung:** Ein andauernder Ausfall des Preisabrufs wird einmal gemeldet. Bisher kam jede Stunde eine neue Meldung, weil sich die Stundenzahl im Text änderte. Nach der Erholung wird ein neuer Ausfall wieder gemeldet.
+- **Berichtigt – Meldung nach einer Auszeit:** War der LoxBerry oder das Plugin länger als zehn Minuten aus, beginnt die eingestellte Zahl von Stunden mit dem Start neu. Bisher genügte danach ein einziger gescheiterter Abruf für die Meldung. Nach einem kurzen Neustart zählt die Zeit weiter: Auch wer seinen LoxBerry jede Nacht neu startet, erfährt von einem Ausfall.
+- Die Meldung kommt erst, wenn die eingestellten Stunden wirklich vorbei sind, bisher bis zu 30 Minuten früher. Glocke und Healthcheck urteilen jetzt nach derselben Regel; konnte noch nie ein Preis geholt werden, wird der Hinweis im Healthcheck nach dieser Frist zum Fehler.
+- **Berichtigt – „Die Preise für morgen sind da“ kommt einmal am Tag:** Ansage und Meldung an SignalBot kamen nach einem Neustart am selben Tag noch einmal. In der Glocke erschien die Nachricht erneut, wenn sich ein Preis änderte.
+- **Berichtigt – ausgeschaltet und wieder eingeschaltet:** Wird das Plugin oder die Benachrichtigung ausgeschaltet, vergisst es, dass der Preisabruf als gestört gemeldet war. Misslingt er nach dem Wiedereinschalten weiter, kommt eine neue Meldung; bisher blieb sie aus.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **Behoben – Preis zu jeder ausgewählten Stunde:** Die Sperre („Dieselbe Meldung frühestens wieder nach“) traf auch den stündlichen Preis. Mit der Vorgabe von 60 Minuten fehlte bei SignalBot etwa jede dritte Stunde. Jetzt kommt er zu jeder ausgewählten Stunde, als Meldung und als Ansage.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
+
 ## Neu in 1.1.51
 
 - **Neu – Zustand im Healthcheck des LoxBerry:** Das Plugin meldet dem LoxBerry selbst, ob es arbeitet. Geprüft wird: Zugangsdaten, minütlicher Lauf, Alter des letzten Preisabrufs, Preise für heute und morgen, Sprachausgabe, MQTT-Gateway und Befehlsbrücke. Zu sehen ist das in LoxBerry unter *Healthcheck*.
@@ -1286,7 +1299,8 @@ Profil gerechnet hat.
 
 Die Glocke in der Kopfzeile meldet, wenn seit einer einstellbaren Zahl von
 Stunden kein Preisabruf mehr gelungen ist, und wenn die Preise für morgen
-da sind. Bis 1.0.9 gab es dafür nur MQTT-Themen, die erst in Loxone
+da sind. Zeit, in der LoxBerry oder Plugin aus waren, zählt nicht mit; ohne
+Zugangsdaten wird kein Ausfall gemeldet. Bis 1.0.9 gab es dafür nur MQTT-Themen, die erst in Loxone
 verdrahtet werden mussten — wer das nicht getan hat, merkte einen Ausfall
 gar nicht.
 
